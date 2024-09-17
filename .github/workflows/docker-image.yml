@@ -25,5 +25,5 @@ jobs:
       run: docker build . --file Dockerfile --tag ghcr.io/${{ github.repository }}/go_rsp:$(date +%s)
 
     # Push the Docker image to the GitHub Container Registry
-    - name: Push the Docker image
-      run: docker push ghcr.io/${{ github.repository }}/go_rsp:$(date +%s)
+    # - name: Push the Docker image
+    #   run: docker push ghcr.io/${{ github.repository }}/go_rsp:$(date +%s)
