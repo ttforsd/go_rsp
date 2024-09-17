@@ -156,11 +156,13 @@ func broadcast_msg(group_name string, c *websocket.Conn, message [2]interface{})
 }
 
 func main() {
-	// load dot env file
-	err := godotenv.Load()
-	if err != nil {
-		log.Fatal("Error loading .env file")
+	// load dot env file if exists, otherwise, means it's in production, so not needed
+	if _, err := os.Stat(".env"); os.IsNotExist(err) {
+		log.Println("no .env file found, assuming production")
+	} else {
+		godotenv.Load()
 	}
+
 	// load addr
 	addr := os.Getenv("ADDR")
 	http.HandleFunc("/server", server)
