@@ -1,0 +1,109 @@
+# go_rsp
+
+Watch the same video with friends, remotely. A small Go websocket server relays
+playback events between clients, and a macOS Python client plays the video in
+[IINA](https://iina.io/) (or `mpv`) while keeping play/pause and position in sync.
+
+```
+go_rsp/
+├── server/    Go relay server (single package)
+├── client/    macOS desktop client (PySide6)
+└── .github/   Docker image CI
+```
+
+## Server
+
+The server needs a basic-auth username/password and listens on `/server`.
+Everything is in memory; there is no database.
+
+```bash
+cd server
+cp .env.example .env      # edit ADDR, USER, PASS
+go run .
+```
+
+Without a `.env` it reads the real environment (production):
+
+```bash
+ADDR=:8080 USER=alice PASS=secret go run .
+```
+
+`go test ./...` (or `go test -race ./...`) runs the websocket tests.
+
+Docker:
+
+```bash
+docker build -t go_rsp server
+docker run --rm -p 8080:8080 -e ADDR=:8080 -e USER=alice -e PASS=secret go_rsp
+```
+
+CI (`.github/workflows/docker-image.yml`) runs vet/tests and, on
+`workflow_dispatch`, builds and pushes
+`ghcr.io/<owner>/<repo>/go_rsp:<unix-timestamp>`.
+
+### Protocol
+
+All frames are JSON 2-element arrays `[type, value]`.
+
+| Message | Direction | Meaning |
+| --- | --- | --- |
+| `["cred_ok", true]` | server → client | Basic auth succeeded. |
+| `["group_name", "<name>"]` | client → server | Join a group (must be the next frame). |
+| `["time_pos", t]` | both | Playback position in seconds. Sent to a joiner as a snapshot; otherwise relayed to other members. |
+| `["pause", bool]` | both | Playback paused state. Relayed to others; stored so late joiners match. |
+| `["ping", t]` | client → server | Quietly update the group position (no relay), so late joiners get a fresh start time. |
+
+A new member receives `time_pos` then `pause` as a snapshot and syncs itself;
+existing members are not disturbed by a join. Any other message type is relayed
+verbatim to the rest of the group.
+
+## Client (macOS)
+
+Requirements: macOS, Python 3.11+, and **IINA** (recommended) or `mpv`
+(`brew install mpv`). The client launches the video in IINA and controls it via
+mpv's JSON IPC socket; if IINA can't be controlled it falls back to `mpv`.
+
+```bash
+./client/run.sh
+```
+
+`run.sh` creates `client/.venv`, installs `requirements.txt` there, and starts
+the app — no system-wide packages. To do it by hand:
+
+```bash
+cd client
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python main.py
+```
+
+### Using it
+
+1. Enter the server address (`ws://host:8080/server`, `wss://…`, or just
+   `host:8080` — `/server` is appended when the path is empty), user, password,
+   and a group name.
+2. Pick a video: a local file (Browse…) or an `http(s)` URL.
+3. Click **Connect**. The video opens in IINA, seeks to the group's current
+   position, and matches its paused/playing state.
+4. Play, pause, skip ±10 s, or drag the progress bar — the group follows. IINA's
+   own play/pause is relayed too.
+
+All fields are saved between launches with `QSettings`
+(`~/Library/Preferences`), including the password in plain text.
+
+Playback state comes from the player (polled twice a second). Positions are
+corrected when they drift more than 0.75 s; while playing, the client pings the
+server every second and re-broadcasts its position every five seconds so peers
+can catch up.
+
+## Troubleshooting
+
+- **Authentication failed (401)** — check `USER`/`PASS` on the server.
+- **Cannot reach server** — check the address/port and that you use `ws://` for
+  plain HTTP (`wss://` for TLS).
+- **No video player found** — install IINA, or `brew install mpv`.
+- **IINA opens but the client can't control it** — IINA may have handed the file
+  to an already-running instance that has no IPC socket. Quit IINA and reconnect;
+  the client automatically falls back to `mpv`.
+- **Video won't open** — verify the path/URL plays in IINA directly.

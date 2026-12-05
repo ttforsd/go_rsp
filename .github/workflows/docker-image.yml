@@ -10,6 +10,27 @@ on:
 
 jobs:
 
+  test:
+
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: server
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: server/go.mod
+        cache-dependency-path: server/go.sum
+
+    - name: Vet and test
+      run: |
+        go vet ./...
+        go test -race ./...
+
   build:
 
     runs-on: ubuntu-latest
@@ -28,7 +49,7 @@ jobs:
 
     # Build the Docker image with the go_rsp tag
     - name: Build the Docker image
-      run: docker build . --file Dockerfile --tag ghcr.io/${{ github.repository }}/go_rsp:${{ env.TAG }}
+      run: docker build server --file server/Dockerfile --tag ghcr.io/${{ github.repository }}/go_rsp:${{ env.TAG }}
 
     # Push the Docker image to the GitHub Container Registry
     - name: Push the Docker image
