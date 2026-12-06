@@ -54,6 +54,7 @@ class SyncEngine(QObject):
         self._player.loaded.connect(self._on_player_ready)
         self._player.info.connect(self.status_changed)
         self._player.time_changed.connect(self.time_changed)
+        self._player.sought.connect(self._on_player_sought)
         self._player.duration_changed.connect(self.duration_changed)
         self._player.pause_changed.connect(self._on_player_pause)
         self._player.ended.connect(self._on_player_ended)
@@ -210,6 +211,14 @@ class SyncEngine(QObject):
         self.status_changed.emit(f"Player ready ({backend})")
         self._update_timers()
 
+    def _on_player_sought(self, seconds: float) -> None:
+        """The position jumped inside the player itself (e.g. a skip in IINA)."""
+        if not self._joined or not self._player_is_ready or self._dragging:
+            return
+        self._desired_time = seconds
+        self._have_desired = True
+        self._send("time_pos", seconds)
+
     def _on_player_pause(self, paused: bool) -> None:
         self.paused_changed.emit(paused)
 
@@ -307,10 +316,11 @@ class SyncEngine(QObject):
         if not self._player_is_ready or self._dragging:
             return
         drift = abs(self._player.current_time - remote)
-        # While paused nothing moves, so align exactly (this covers joins and
+        # While paused nothing moves, so align tightly (this covers joins and
         # seeks made while paused); while playing tolerate transit and polling
         # jitter so corrections don't turn into seek/stutter loops.
-        if self._player.paused or drift > self._settings.value("sync/drift_threshold"):
+        threshold = 0.1 if self._player.paused else self._settings.value("sync/drift_threshold")
+        if drift > threshold:
             self._player.seek(remote)
 
     def _on_remote_pause(self, paused: bool) -> None:
@@ -336,11 +346,11 @@ class SyncEngine(QObject):
     # -- periodic updates ---------------------------------------------------
 
     def _ping_tick(self) -> None:
-        # Position keepalive only: the server stores it silently so late joiners
-        # get a fresh start point. It is never relayed — peers hear about
-        # position only on explicit seeks, and about state only on play/pause.
+        # Periodic position report. The server stores it and pushes it to every
+        # other member, so peers correct drift and changes made inside the
+        # player UI propagate even if the jump detector missed them.
         if self._player_is_ready:
-            self._send("ping", self._player.current_time)
+            self._send("time_pos", self._player.current_time)
 
     def _update_timers(self) -> None:
         active = self._joined and self._player_is_ready and self._have_desired

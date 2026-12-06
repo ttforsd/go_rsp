@@ -115,11 +115,9 @@ func server(w http.ResponseWriter, r *http.Request) {
 		}
 
 		switch messageType {
-		case "ping":
-			if t, ok := asFloat(message[1]); ok {
-				setGroupTime(group, t)
-			}
-		case "time_pos":
+		case "time_pos", "ping":
+			// "ping" is the legacy keepalive name; both are position updates
+			// and are pushed to every other member.
 			t, ok := asFloat(message[1])
 			if !ok {
 				continue
@@ -141,8 +139,8 @@ func server(w http.ResponseWriter, r *http.Request) {
 
 // joinGroup atomically registers c and returns the group's current snapshot.
 // A brand-new group starts at time 0, paused. While the group is playing the
-// stored time is extrapolated to now, since clients only report their position
-// every few seconds (pings are not relayed).
+// stored time is extrapolated to now, so a newcomer does not start behind the
+// last reported position.
 func joinGroup(group string, c *client) (float64, bool) {
 	mu.Lock()
 	defer mu.Unlock()

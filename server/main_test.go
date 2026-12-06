@@ -208,26 +208,31 @@ func TestJoinSnapshotExtrapolatesWhilePlaying(t *testing.T) {
 	}
 }
 
-func TestPingUpdatesTimeWithoutBroadcast(t *testing.T) {
+func TestPingIsRelayedToEveryOtherMember(t *testing.T) {
 	srv := newTestServer(t)
 	a := dial(t, srv)
 	join(t, a, "g")
 	expectSnapshot(t, a, 0, true)
 
+	b := dial(t, srv)
+	join(t, b, "g")
+	expectSnapshot(t, b, 0, true)
+
 	if err := a.WriteJSON([2]interface{}{"ping", 77.5}); err != nil {
 		t.Fatalf("write ping: %v", err)
 	}
-	waitFor(t, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return groupTime["g"] == 77.5
-	})
-
-	b := dial(t, srv)
-	join(t, b, "g")
-	expectSnapshot(t, b, 77.5, true)
-
+	m := readMsg(t, b)
+	if m[0] != "time_pos" {
+		t.Fatalf("expected time_pos relay, got %v", m)
+	}
+	if got, ok := m[1].(float64); !ok || got != 77.5 {
+		t.Fatalf("relayed time = %v, want 77.5", m[1])
+	}
 	expectNoMessage(t, a)
+
+	c := dial(t, srv)
+	join(t, c, "g")
+	expectSnapshot(t, c, 77.5, true)
 }
 
 func TestTimePosRelayExcludesSender(t *testing.T) {

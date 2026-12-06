@@ -62,15 +62,17 @@ All frames are JSON 2-element arrays `[type, value]`.
 | --- | --- | --- |
 | `["cred_ok", true]` | server → client | Basic auth succeeded. |
 | `["group_name", "<name>"]` | client → server | Join a group (must be the next frame). |
-| `["time_pos", t]` | both | Playback position in seconds. Sent to a joiner as a snapshot; otherwise relayed to other members. |
+| `["time_pos", t]` | both | Playback position in seconds. Sent to a joiner as a snapshot; otherwise stored and relayed to every other member. Clients report it every 5 s and on seeks. |
 | `["pause", bool]` | both | Playback paused state. Relayed to others; stored so late joiners match. |
-| `["ping", t]` | client → server | Position keepalive sent every 5 s. Updates the stored group position without relaying, so late joiners start near the right spot. |
+| `["ping", t]` | client → server | Legacy alias for `time_pos`; accepted and relayed for older clients. |
 
 A new member receives `time_pos` then `pause` as a snapshot and syncs itself;
 existing members are not disturbed by a join. While the group is playing the
 server extrapolates the stored position to the join moment, so a newcomer does
-not start up to 5 s behind. Any other message type is relayed verbatim to the
-rest of the group.
+not start up to 5 s behind. Every position report is pushed to the other
+members as it arrives, so the group follows even when playback is changed
+inside the player window rather than through the client's controls. Any other
+message type is relayed verbatim to the rest of the group.
 
 ## Client (macOS)
 
@@ -117,19 +119,20 @@ unsigned — a downloaded copy may need right-click → Open (or
 3. Click **Connect**. The video opens in IINA, seeks to the group's current
    position, and matches its paused/playing state.
 4. Play, pause, skip ±10 s, or drag the progress bar — the group follows. IINA's
-   own play/pause is relayed too.
+   own play/pause and seeks are relayed too.
 
 All fields are saved between launches with `QSettings`
 (`~/Library/Preferences`), including the password in plain text.
 
-Playback state comes from the player (polled twice a second). The client sends
-its position to the server as a silent keepalive every five seconds — it keeps
-the connection fresh and gives late joiners an up-to-date start point — but
-only explicit seeks and play/pause toggles are broadcast to peers. A received
-position is applied only when it drifts more than 3 s (enough to absorb network
-transit and polling jitter without seeking back and forth). Pausing is a sync
-point: every peer lands exactly on the pauser's position, and positions stay
-exactly aligned while paused.
+Playback state comes from the player (polled twice a second). The client
+reports its position to the server every five seconds and the server pushes
+each report to every other member. A position jump noticed between polls is
+also reported immediately, so a seek made inside the IINA/mpv window — or the
+player's own skip keys — propagates just like the client's buttons. While
+playing, a received position is applied only when it drifts more than 3 s
+(enough to absorb network transit and polling jitter without seeking back and
+forth); while paused, positions are aligned within 0.1 s. Pausing is a sync
+point: every peer lands exactly on the pauser's position.
 
 ## Troubleshooting
 

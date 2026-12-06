@@ -27,6 +27,15 @@ IPC_CONNECT_TIMEOUT = 6.0
 FILE_LOAD_TIMEOUT_MS = 15_000
 POLL_INTERVAL_MS = 500
 
+# A polled position jump larger than this means the user seeked inside the
+# player UI (we did not command it). Expected progress between two 500 ms polls
+# is about 0.5 s, so these thresholds have plenty of headroom.
+SEEK_JUMP_PLAYING = 2.0
+SEEK_JUMP_PAUSED = 0.5
+# Ignore jumps shortly after we send a seek ourselves: mpv can report the old
+# position for a moment while an exact seek is still being applied.
+SEEK_SETTLE_TIME = 3.0
+
 
 class PlayerIpcWorker(QThread):
     """Owns the player's Unix socket (reads and writes)."""
@@ -112,6 +121,7 @@ class PlayerController(QObject):
 
     loaded = Signal(str)           # backend name; the video is ready
     time_changed = Signal(float)
+    sought = Signal(float)         # the position jumped from outside our control
     duration_changed = Signal(float)
     pause_changed = Signal(bool)   # observed change (including from the player UI)
     ended = Signal()
@@ -135,6 +145,7 @@ class PlayerController(QObject):
         self._paused = True
         self._time_gen = 0
         self._pause_gen = 0
+        self._jump_ignore_until = 0.0
         self._poll_count = 0
         self._candidates: list[tuple[str, str]] = []
         self._candidate_index = 0
@@ -223,6 +234,7 @@ class PlayerController(QObject):
             target = min(target, self._duration)
         self._time = target
         self._time_gen += 1
+        self._jump_ignore_until = time.monotonic() + SEEK_SETTLE_TIME
         self._request(["seek", target, "absolute+exact"])
         self.time_changed.emit(target)
 
@@ -460,8 +472,16 @@ class PlayerController(QObject):
             return
         data = response.get("data")
         if isinstance(data, (int, float)):
-            self._time = float(data)
-            self.time_changed.emit(self._time)
+            new_time = float(data)
+            threshold = SEEK_JUMP_PAUSED if self._paused else SEEK_JUMP_PLAYING
+            jumped = (
+                abs(new_time - self._time) > threshold
+                and time.monotonic() >= self._jump_ignore_until
+            )
+            self._time = new_time
+            self.time_changed.emit(new_time)
+            if jumped:
+                self.sought.emit(new_time)
 
     def _on_initial_pause(self, response: dict, generation: int) -> None:
         if generation != self._pause_gen:
