@@ -64,11 +64,13 @@ All frames are JSON 2-element arrays `[type, value]`.
 | `["group_name", "<name>"]` | client → server | Join a group (must be the next frame). |
 | `["time_pos", t]` | both | Playback position in seconds. Sent to a joiner as a snapshot; otherwise relayed to other members. |
 | `["pause", bool]` | both | Playback paused state. Relayed to others; stored so late joiners match. |
-| `["ping", t]` | client → server | Quietly update the group position (no relay), so late joiners get a fresh start time. |
+| `["ping", t]` | client → server | Position keepalive sent every 5 s. Updates the stored group position without relaying, so late joiners start near the right spot. |
 
 A new member receives `time_pos` then `pause` as a snapshot and syncs itself;
-existing members are not disturbed by a join. Any other message type is relayed
-verbatim to the rest of the group.
+existing members are not disturbed by a join. While the group is playing the
+server extrapolates the stored position to the join moment, so a newcomer does
+not start up to 5 s behind. Any other message type is relayed verbatim to the
+rest of the group.
 
 ## Client (macOS)
 
@@ -120,10 +122,14 @@ unsigned — a downloaded copy may need right-click → Open (or
 All fields are saved between launches with `QSettings`
 (`~/Library/Preferences`), including the password in plain text.
 
-Playback state comes from the player (polled twice a second). Positions are
-corrected when they drift more than 0.75 s; while playing, the client pings the
-server every second and re-broadcasts its position every five seconds so peers
-can catch up.
+Playback state comes from the player (polled twice a second). The client sends
+its position to the server as a silent keepalive every five seconds — it keeps
+the connection fresh and gives late joiners an up-to-date start point — but
+only explicit seeks and play/pause toggles are broadcast to peers. A received
+position is applied only when it drifts more than 3 s (enough to absorb network
+transit and polling jitter without seeking back and forth). Pausing is a sync
+point: every peer lands exactly on the pauser's position, and positions stay
+exactly aligned while paused.
 
 ## Troubleshooting
 

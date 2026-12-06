@@ -51,10 +51,6 @@ class SyncEngine(QObject):
         self._ping.setInterval(int(self._settings.value("sync/ping_interval_ms")))
         self._ping.timeout.connect(self._ping_tick)
 
-        self._correct = QTimer(self)
-        self._correct.setInterval(int(self._settings.value("sync/correct_interval_ms")))
-        self._correct.timeout.connect(self._correct_tick)
-
         self._player.loaded.connect(self._on_player_ready)
         self._player.info.connect(self.status_changed)
         self._player.time_changed.connect(self.time_changed)
@@ -311,7 +307,10 @@ class SyncEngine(QObject):
         if not self._player_is_ready or self._dragging:
             return
         drift = abs(self._player.current_time - remote)
-        if drift > self._settings.value("sync/drift_threshold"):
+        # While paused nothing moves, so align exactly (this covers joins and
+        # seeks made while paused); while playing tolerate transit and polling
+        # jitter so corrections don't turn into seek/stutter loops.
+        if self._player.paused or drift > self._settings.value("sync/drift_threshold"):
             self._player.seek(remote)
 
     def _on_remote_pause(self, paused: bool) -> None:
@@ -321,7 +320,15 @@ class SyncEngine(QObject):
 
         if not self._player_is_ready:
             return
-        if self._player.paused != paused:
+        if paused and not self._player.paused:
+            # Pausing is a sync point: the sender's pause position is
+            # authoritative, so land exactly on it instead of waiting for
+            # the drift threshold to notice.
+            self._expect_pause = (paused, time.monotonic() + 2.0)
+            self._player.set_paused(True)
+            if self._have_desired and not self._dragging:
+                self._player.seek(self._desired_time)
+        elif self._player.paused != paused:
             self._expect_pause = (paused, time.monotonic() + 2.0)
             self._player.set_paused(paused)
         self.paused_changed.emit(paused)
@@ -329,20 +336,18 @@ class SyncEngine(QObject):
     # -- periodic updates ---------------------------------------------------
 
     def _ping_tick(self) -> None:
-        if self._player_is_ready and not self._player.paused:
+        # Position keepalive only: the server stores it silently so late joiners
+        # get a fresh start point. It is never relayed — peers hear about
+        # position only on explicit seeks, and about state only on play/pause.
+        if self._player_is_ready:
             self._send("ping", self._player.current_time)
-
-    def _correct_tick(self) -> None:
-        if self._player_is_ready and not self._player.paused:
-            self._send("time_pos", self._player.current_time)
 
     def _update_timers(self) -> None:
         active = self._joined and self._player_is_ready and self._have_desired
-        for timer in (self._ping, self._correct):
-            if active and not timer.isActive():
-                timer.start()
-            elif not active:
-                timer.stop()
+        if active and not self._ping.isActive():
+            self._ping.start()
+        elif not active:
+            self._ping.stop()
 
     def _send(self, kind: str, value) -> None:
         if self._worker is not None and self._joined:

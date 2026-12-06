@@ -143,6 +143,13 @@ class PlayerController(QObject):
         self._poll.setInterval(POLL_INTERVAL_MS)
         self._poll.timeout.connect(self._poll_state)
 
+        # mpv can finish loading the file before our IPC client connects, in
+        # which case the one-shot file-loaded event is missed. Probe the path
+        # property until it succeeds.
+        self._load_probe = QTimer(self)
+        self._load_probe.setInterval(250)
+        self._load_probe.timeout.connect(self._probe_loaded)
+
     # -- public API ---------------------------------------------------------
 
     @property
@@ -186,6 +193,7 @@ class PlayerController(QObject):
     def stop(self) -> None:
         self._attempt += 1
         self._poll.stop()
+        self._load_probe.stop()
         self._ready = False
         self._pending.clear()
 
@@ -301,6 +309,7 @@ class PlayerController(QObject):
         worker.line.connect(self._on_ipc_line)
         worker.closed.connect(self._on_ipc_closed)
         worker.start()
+        self._load_probe.start()
         QTimer.singleShot(FILE_LOAD_TIMEOUT_MS, lambda: self._ready_timeout(attempt))
 
     def _launch(self, exe: str, name: str, url: str) -> str:
@@ -389,6 +398,7 @@ class PlayerController(QObject):
     def _on_file_loaded(self) -> None:
         if self._ready:
             return
+        self._load_probe.stop()
         self._ready = True
         self._poll_count = 0
         # Read the initial pause state without treating it as a user change.
@@ -396,6 +406,18 @@ class PlayerController(QObject):
         self._request(["get_property", "duration"], self._on_duration_prop)
         self._poll.start()
         self.loaded.emit(self._backend)
+
+    def _probe_loaded(self) -> None:
+        if self._ready or self._worker is None:
+            return
+        self._request(["get_property", "path"], self._on_path_prop)
+
+    def _on_path_prop(self, response: dict) -> None:
+        if self._ready:
+            return
+        data = response.get("data")
+        if response.get("error") == "success" and isinstance(data, str) and data:
+            self._on_file_loaded()
 
     def _ready_timeout(self, attempt: int) -> None:
         if attempt != self._attempt or self._ready:

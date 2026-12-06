@@ -38,6 +38,7 @@ var (
 	groups      = make(map[string][]*client)
 	memberGroup = make(map[*client]string)
 	groupTime   = make(map[string]float64)
+	groupTimeAt = make(map[string]time.Time) // when groupTime was last authoritative
 	groupPaused = make(map[string]bool)
 	upgrader    = websocket.Upgrader{}
 )
@@ -139,7 +140,9 @@ func server(w http.ResponseWriter, r *http.Request) {
 }
 
 // joinGroup atomically registers c and returns the group's current snapshot.
-// A brand-new group starts at time 0, paused.
+// A brand-new group starts at time 0, paused. While the group is playing the
+// stored time is extrapolated to now, since clients only report their position
+// every few seconds (pings are not relayed).
 func joinGroup(group string, c *client) (float64, bool) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -149,10 +152,18 @@ func joinGroup(group string, c *client) (float64, bool) {
 	if _, ok := groupTime[group]; !ok {
 		groupTime[group] = 0
 	}
+	if _, ok := groupTimeAt[group]; !ok {
+		groupTimeAt[group] = time.Now()
+	}
 	if _, ok := groupPaused[group]; !ok {
 		groupPaused[group] = true
 	}
-	return groupTime[group], groupPaused[group]
+
+	t := groupTime[group]
+	if !groupPaused[group] {
+		t += time.Since(groupTimeAt[group]).Seconds()
+	}
+	return t, groupPaused[group]
 }
 
 // removeFromGroup is idempotent and also called when a broadcast finds a dead
@@ -177,6 +188,7 @@ func removeFromGroup(c *client) {
 	if len(remaining) == 0 {
 		delete(groups, group)
 		delete(groupTime, group)
+		delete(groupTimeAt, group)
 		delete(groupPaused, group)
 	} else {
 		groups[group] = remaining
@@ -188,15 +200,24 @@ func setGroupTime(group string, t float64) {
 	defer mu.Unlock()
 	if _, ok := groups[group]; ok {
 		groupTime[group] = t
+		groupTimeAt[group] = time.Now()
 	}
 }
 
 func setGroupPaused(group string, paused bool) {
 	mu.Lock()
 	defer mu.Unlock()
-	if _, ok := groups[group]; ok {
-		groupPaused[group] = paused
+	if _, ok := groups[group]; !ok {
+		return
 	}
+	now := time.Now()
+	// Pausing freezes the position: advance to "now" first if the group was
+	// playing, then restart the extrapolation base at the new state.
+	if paused && !groupPaused[group] {
+		groupTime[group] += now.Sub(groupTimeAt[group]).Seconds()
+	}
+	groupTimeAt[group] = now
+	groupPaused[group] = paused
 }
 
 func broadcastMsg(group string, sender *client, message [2]interface{}) {

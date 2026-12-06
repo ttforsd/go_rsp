@@ -157,7 +157,55 @@ func TestPausedStatePersistsForLateJoiner(t *testing.T) {
 
 	b := dial(t, srv)
 	join(t, b, "g")
-	expectSnapshot(t, b, 0, false)
+	// The group is playing, so the stored time is extrapolated to now; only a
+	// few milliseconds have passed since the last update.
+	m := readMsg(t, b)
+	if m[0] != "time_pos" {
+		t.Fatalf("expected time_pos snapshot, got %v", m)
+	}
+	if got, ok := m[1].(float64); !ok || got < 0 || got > 0.5 {
+		t.Fatalf("snapshot time = %v, want ~0", m[1])
+	}
+	m = readMsg(t, b)
+	if m[0] != "pause" || m[1] != false {
+		t.Fatalf("expected pause snapshot false, got %v", m)
+	}
+}
+
+func TestJoinSnapshotExtrapolatesWhilePlaying(t *testing.T) {
+	srv := newTestServer(t)
+	a := dial(t, srv)
+	join(t, a, "extrap")
+	expectSnapshot(t, a, 0, true)
+
+	if err := a.WriteJSON([2]interface{}{"pause", false}); err != nil {
+		t.Fatalf("write pause: %v", err)
+	}
+	waitFor(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return !groupPaused["extrap"]
+	})
+
+	if err := a.WriteJSON([2]interface{}{"ping", 100.0}); err != nil {
+		t.Fatalf("write ping: %v", err)
+	}
+	time.Sleep(150 * time.Millisecond)
+
+	b := dial(t, srv)
+	join(t, b, "extrap")
+	m := readMsg(t, b)
+	if m[0] != "time_pos" {
+		t.Fatalf("expected time_pos snapshot, got %v", m)
+	}
+	got, ok := m[1].(float64)
+	if !ok || got <= 100.0 || got > 101.0 {
+		t.Fatalf("extrapolated snapshot time = %v, want 100 < t <= 101", m[1])
+	}
+	m = readMsg(t, b)
+	if m[0] != "pause" || m[1] != false {
+		t.Fatalf("expected pause snapshot false, got %v", m)
+	}
 }
 
 func TestPingUpdatesTimeWithoutBroadcast(t *testing.T) {
