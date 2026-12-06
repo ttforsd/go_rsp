@@ -103,7 +103,7 @@ Build a double-clickable `go_rsp.app` locally:
 
 It uses PyInstaller inside `client/.venv`; the app still launches IINA or mpv
 for playback. CI (`.github/workflows/macos-app.yml`) builds the same bundle on a
-`macos-14` (Apple Silicon) runner, uploads `go_rsp-macos-arm64.zip` as a build
+`macos-15` (Apple Silicon) runner, uploads `go_rsp-macos-arm64.zip` as a build
 artifact, and attaches it to the GitHub release for `v*` tags. The bundle is
 unsigned — a downloaded copy may need right-click → Open (or
 `xattr -dr com.apple.quarantine go_rsp.app`) the first time.
