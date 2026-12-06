@@ -19,8 +19,9 @@ permissions:
 
 jobs:
   app:
-    # Apple Silicon (M-series) runner.
-    runs-on: macos-14
+    # Apple Silicon (M-series) runner. macos-14 is not a supported runner
+    # configuration for this account (macos-15 is).
+    runs-on: macos-15
 
     steps:
       - uses: actions/checkout@v4
