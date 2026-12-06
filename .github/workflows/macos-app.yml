@@ -1,0 +1,72 @@
+name: macOS app
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "client/**"
+      - ".github/workflows/macos-app.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  app:
+    # Apple Silicon (M-series) runner.
+    runs-on: macos-14
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            client/requirements.txt
+            client/requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r client/requirements-dev.txt
+
+      - name: Build go_rsp.app
+        working-directory: client
+        run: |
+          pyinstaller --noconfirm --clean --windowed \
+            --name go_rsp \
+            --osx-bundle-identifier com.go-rsp.client \
+            main.py
+
+      - name: Check the bundle is arm64
+        run: |
+          archs="$(lipo -archs client/dist/go_rsp.app/Contents/MacOS/go_rsp)"
+          echo "binary architectures: $archs"
+          case "$archs" in
+            *arm64*) ;;
+            *) echo "expected an arm64 binary"; exit 1 ;;
+          esac
+
+      - name: Package
+        run: ditto -c -k --sequesterRsrc --keepParent client/dist/go_rsp.app go_rsp-macos-arm64.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: go_rsp-macos-arm64
+          path: go_rsp-macos-arm64.zip
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: go_rsp-macos-arm64.zip

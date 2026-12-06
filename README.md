@@ -8,7 +8,7 @@ playback events between clients, and a macOS Python client plays the video in
 go_rsp/
 ├── server/    Go relay server (single package)
 ├── client/    macOS desktop client (PySide6)
-└── .github/   Docker image CI
+└── .github/   CI: multi-arch Docker image + macOS app
 ```
 
 ## Server
@@ -37,9 +37,22 @@ docker build -t go_rsp server
 docker run --rm -p 8080:8080 -e ADDR=:8080 -e USER=alice -e PASS=secret go_rsp
 ```
 
-CI (`.github/workflows/docker-image.yml`) runs vet/tests and, on
-`workflow_dispatch`, builds and pushes
-`ghcr.io/<owner>/<repo>/go_rsp:<unix-timestamp>`.
+Docker Compose (example in `docker-compose.yml`):
+
+```bash
+cp .env.example .env     # set RSP_USER / RSP_PASS
+docker compose up -d     # builds ./server
+```
+
+The compose file can also pull the published image
+`ghcr.io/<owner>/<repo>/go_rsp:latest` instead of building.
+
+CI (`.github/workflows/docker-image.yml`) runs vet/tests, then builds a
+multi-arch image (`linux/amd64` + `linux/arm64`) with buildx and pushes it to
+GitHub Container Registry on pushes to `main`, `v*` tags, and manual dispatch.
+Tags include `latest` (default branch), the branch name, `v*` semver versions,
+the short commit SHA, and a `YYYYMMDD-HHmmss` build timestamp. Pull requests
+build the image without pushing.
 
 ### Protocol
 
@@ -77,6 +90,21 @@ source .venv/bin/activate
 pip install -r requirements.txt
 python main.py
 ```
+
+### Standalone app (Apple Silicon)
+
+Build a double-clickable `go_rsp.app` locally:
+
+```bash
+./client/build_app.sh       # -> client/dist/go_rsp.app
+```
+
+It uses PyInstaller inside `client/.venv`; the app still launches IINA or mpv
+for playback. CI (`.github/workflows/macos-app.yml`) builds the same bundle on a
+`macos-14` (Apple Silicon) runner, uploads `go_rsp-macos-arm64.zip` as a build
+artifact, and attaches it to the GitHub release for `v*` tags. The bundle is
+unsigned — a downloaded copy may need right-click → Open (or
+`xattr -dr com.apple.quarantine go_rsp.app`) the first time.
 
 ### Using it
 

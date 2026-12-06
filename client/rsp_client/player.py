@@ -7,6 +7,7 @@ with a private Unix socket and drive it with newline-delimited JSON commands.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import queue
 import shutil
@@ -20,7 +21,9 @@ from PySide6.QtCore import QObject, QThread, QTimer, Signal
 
 from .settings import IINA_DEFAULT
 
-IPC_CONNECT_TIMEOUT = 10.0
+log = logging.getLogger(__name__)
+
+IPC_CONNECT_TIMEOUT = 6.0
 FILE_LOAD_TIMEOUT_MS = 15_000
 POLL_INTERVAL_MS = 500
 
@@ -114,6 +117,7 @@ class PlayerController(QObject):
     ended = Signal()
     failed = Signal(str)
     lost = Signal(str)
+    info = Signal(str)             # non-error status note (e.g. backend switch)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -224,13 +228,39 @@ class PlayerController(QObject):
     # -- backend selection / launch ----------------------------------------
 
     def _build_candidates(self, backend: str, iina_path: str, mpv_path: str) -> list[tuple[str, str]]:
-        order = ["mpv", "iina"] if backend == "mpv" else ["iina", "mpv"]
+        if backend == "mpv":
+            order = ["mpv", "iina"]
+        elif backend == "iina":
+            order = ["iina", "mpv"]
+        elif self._iina_running() and self._find_mpv(mpv_path):
+            # A running IINA takes the open request and never exposes our IPC
+            # socket, so its playback would not be controllable. Prefer mpv.
+            order = ["mpv", "iina"]
+            self.info.emit(
+                "IINA is already running — using mpv. Quit IINA, then reconnect to play in IINA."
+            )
+        else:
+            order = ["iina", "mpv"]
+
         candidates: list[tuple[str, str]] = []
         for name in order:
             exe = self._find_iina(iina_path) if name == "iina" else self._find_mpv(mpv_path)
             if exe:
                 candidates.append(("IINA" if name == "iina" else "mpv", exe))
         return candidates
+
+    @staticmethod
+    def _iina_running() -> bool:
+        try:
+            result = subprocess.run(
+                ["pgrep", "-x", "IINA"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            )
+            return result.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
 
     @staticmethod
     def _find_iina(override: str) -> str | None:
@@ -260,6 +290,7 @@ class PlayerController(QObject):
         try:
             sock_path = self._launch(exe, name, self._url)
         except Exception as exc:
+            log.warning("could not launch %s: %s", name, exc)
             self.failed.emit(f"Could not launch {name}: {exc}")
             self._cleanup_process()
             self._try_candidate(index + 1)
@@ -294,6 +325,7 @@ class PlayerController(QObject):
                 "--force-window=yes",
                 url,
             ]
+        log.info("launching %s: %s", name, " ".join(cmd))
         self._proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return sock_path
 
@@ -373,6 +405,7 @@ class PlayerController(QObject):
 
     def _on_ipc_closed(self, reason: str) -> None:
         self._worker = None
+        log.info("player IPC closed (%s): %s", self._backend, reason)
         if self._ready:
             self._poll.stop()
             self._ready = False

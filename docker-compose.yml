@@ -1,0 +1,21 @@
+# Example Compose setup for the go_rsp relay server.
+#
+#   cp .env.example .env      # set RSP_USER / RSP_PASS
+#   docker compose up -d      # builds ./server locally
+#   docker compose pull       # ...or use the published multi-arch image
+#
+# The server must be reachable by every client. If it is on the public
+# internet, put TLS in front of it (reverse proxy or tunnel) and connect with
+# wss:// — the server itself speaks plain HTTP.
+services:
+  go_rsp:
+    image: ghcr.io/ttforsd/go_rsp/go_rsp:latest
+    build:
+      context: ./server
+    restart: unless-stopped
+    ports:
+      - "${RSP_PORT:-8080}:8080"
+    environment:
+      ADDR: ":8080"
+      USER: "${RSP_USER:?set RSP_USER in .env (see .env.example)}"
+      PASS: "${RSP_PASS:?set RSP_PASS in .env (see .env.example)}"

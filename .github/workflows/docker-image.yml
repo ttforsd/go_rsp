@@ -1,56 +1,87 @@
-name: Docker Image CI
+name: Docker image
 
 on:
   push:
-    branches: none
+    branches: [main]
+    tags: ["v*"]
   pull_request:
-    branches: none
-
+    paths:
+      - "server/**"
+      - ".github/workflows/docker-image.yml"
   workflow_dispatch:
 
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}/go_rsp
+
 jobs:
-
   test:
-
     runs-on: ubuntu-latest
-
     defaults:
       run:
         working-directory: server
 
     steps:
-    - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-    - uses: actions/setup-go@v5
-      with:
-        go-version-file: server/go.mod
-        cache-dependency-path: server/go.sum
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
 
-    - name: Vet and test
-      run: |
-        go vet ./...
-        go test -race ./...
+      - name: Vet
+        run: go vet ./...
 
-  build:
+      - name: Test
+        run: go test -race ./...
 
+  image:
+    needs: test
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-    # Log in to the GitHub Container Registry
-    - name: Log in to GitHub Container Registry
-      run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+      # QEMU lets buildx produce the arm64 image on the amd64 runner.
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
 
-    # Set the timestamp variable
-    - name: Set timestamp for Docker tag
-      id: ts
-      run: echo "TAG=$(date +%s)" >> $GITHUB_ENV
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-    # Build the Docker image with the go_rsp tag
-    - name: Build the Docker image
-      run: docker build server --file server/Dockerfile --tag ghcr.io/${{ github.repository }}/go_rsp:${{ env.TAG }}
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=sha,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value={{date 'YYYYMMDD-HHmmss'}}
 
-    # Push the Docker image to the GitHub Container Registry
-    - name: Push the Docker image
-      run: docker push ghcr.io/${{ github.repository }}/go_rsp:${{ env.TAG }}
+      - name: Build and push (linux/amd64, linux/arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./server
+          file: ./server/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

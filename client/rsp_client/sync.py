@@ -36,6 +36,7 @@ class SyncEngine(QObject):
 
         self._worker: WebSocketWorker | None = None
         self._group = ""
+        self._video_source = ""
         self._joined = False
         self._player_is_ready = False
         self._ready_at = 0.0
@@ -55,6 +56,7 @@ class SyncEngine(QObject):
         self._correct.timeout.connect(self._correct_tick)
 
         self._player.loaded.connect(self._on_player_ready)
+        self._player.info.connect(self.status_changed)
         self._player.time_changed.connect(self.time_changed)
         self._player.duration_changed.connect(self.duration_changed)
         self._player.pause_changed.connect(self._on_player_pause)
@@ -84,6 +86,7 @@ class SyncEngine(QObject):
 
         video = protocol.normalize_video_source(video)
         self._group = group
+        self._video_source = video
         self._desired_time = 0.0
         self._desired_paused = True
         self._have_desired = False
@@ -92,13 +95,7 @@ class SyncEngine(QObject):
 
         if video:
             if not (self._player_is_ready and self._player.url == video):
-                self._player_is_ready = False
-                self._player.start(
-                    video,
-                    backend=self._settings.value("player/backend"),
-                    iina_path=self._settings.value("player/iina_path"),
-                    mpv_path=self._settings.value("player/mpv_path"),
-                )
+                self._start_player(video)
         else:
             self.status_changed.emit("No video selected — joining the group only.")
 
@@ -139,6 +136,31 @@ class SyncEngine(QObject):
     def shutdown(self) -> None:
         self.stop_session()
         self._player.stop()
+
+    def set_video(self, video: str) -> None:
+        """Start or switch the video while a session is already joined."""
+        if not self._joined:
+            return
+        video = protocol.normalize_video_source(video)
+        self._video_source = video
+        if not video:
+            if self._player_is_ready:
+                self._player.stop()
+                self._player_is_ready = False
+                self._update_timers()
+            return
+        if self._player_is_ready and self._player.url == video:
+            return
+        self._start_player(video)
+
+    def _start_player(self, video: str) -> None:
+        self._player_is_ready = False
+        self._player.start(
+            video,
+            backend=self._settings.value("player/backend"),
+            iina_path=self._settings.value("player/iina_path"),
+            mpv_path=self._settings.value("player/mpv_path"),
+        )
 
     # -- user actions -------------------------------------------------------
 
@@ -245,7 +267,12 @@ class SyncEngine(QObject):
                 self._worker.send("group_name", self._group)
                 self._joined = True
                 self.phase_changed.emit("connected")
-                self.status_changed.emit(f'Joined group "{self._group}"')
+                if self._video_source:
+                    self.status_changed.emit(f'Joined group "{self._group}"')
+                else:
+                    self.status_changed.emit(
+                        f'Joined "{self._group}" — choose a video to start playback.'
+                    )
                 self._update_timers()
             elif value is not True:
                 self.error.emit("Server rejected the credentials.")

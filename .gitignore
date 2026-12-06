@@ -33,6 +33,11 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 
+# PyInstaller
+client/build/
+client/dist/
+client/go_rsp.spec
+
 # Player IPC sockets / macOS noise
 *.sock
 .DS_Store

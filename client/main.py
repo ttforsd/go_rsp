@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Entrypoint for the go_rsp desktop client."""
 
+import logging
 import sys
 
 from PySide6.QtWidgets import QApplication
@@ -12,6 +13,10 @@ from rsp_client.sync import SyncEngine
 
 
 def main() -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     app = QApplication(sys.argv)
     app.setApplicationName("go_rsp")
     app.setApplicationDisplayName("go_rsp")

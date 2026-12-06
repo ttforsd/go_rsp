@@ -49,6 +49,7 @@ class MainWindow(QMainWindow):
         self._wire()
         self._on_phase("disconnected")
         self._set_transport_enabled(False)
+        self._update_hint()
 
     # -- construction -------------------------------------------------------
 
@@ -63,6 +64,13 @@ class MainWindow(QMainWindow):
             QLineEdit:focus { border: 1px solid #3B82F6; }
             QPushButton { padding: 5px 12px; border-radius: 6px; }
             QPushButton:disabled { color: rgba(127,127,127,0.7); }
+            QPushButton#connect {
+                background: #2563EB; color: white; border: none;
+                font-weight: 600; font-size: 14px; padding: 9px 16px;
+            }
+            QPushButton#connect:hover { background: #1D4ED8; }
+            QPushButton#connect:pressed { background: #1E40AF; }
+            QPushButton#connect:disabled { background: rgba(127,127,127,0.3); color: rgba(255,255,255,0.8); }
             """
         )
 
@@ -101,8 +109,9 @@ class MainWindow(QMainWindow):
         self.group_edit = QLineEdit()
         self.group_edit.setPlaceholderText("group name")
 
-        self.connect_btn = QPushButton("Connect")
-        self.connect_btn.setMinimumHeight(30)
+        self.connect_btn = QPushButton("Connect to server")
+        self.connect_btn.setObjectName("connect")
+        self.connect_btn.setMinimumHeight(38)
         self.status_dot = QLabel("●")
         self.status_dot.setStyleSheet("font-size: 13px;")
         self.status_label = QLabel("Disconnected")
@@ -110,8 +119,6 @@ class MainWindow(QMainWindow):
         status_row = QHBoxLayout()
         status_row.setContentsMargins(0, 0, 0, 0)
         status_row.setSpacing(6)
-        status_row.addWidget(self.connect_btn)
-        status_row.addSpacing(6)
         status_row.addWidget(self.status_dot)
         status_row.addWidget(self.status_label, 1)
         status_widget = QWidget()
@@ -121,6 +128,7 @@ class MainWindow(QMainWindow):
         form.addRow("User", self.user_edit)
         form.addRow("Password", password_widget)
         form.addRow("Group", self.group_edit)
+        form.addRow(self.connect_btn)
         form.addRow(status_widget)
         outer.addWidget(connection)
 
@@ -167,9 +175,14 @@ class MainWindow(QMainWindow):
         time_font.setFamily("Menlo")
         self.time_label.setFont(time_font)
 
+        self.hint_label = QLabel("")
+        self.hint_label.setWordWrap(True)
+        self.hint_label.setStyleSheet("color: rgba(127,127,127,0.95);")
+
         playback_layout.addLayout(controls)
         playback_layout.addWidget(self.slider)
         playback_layout.addWidget(self.time_label)
+        playback_layout.addWidget(self.hint_label)
         outer.addWidget(playback)
 
         # Space toggles play when focus is inside the playback area.
@@ -188,6 +201,8 @@ class MainWindow(QMainWindow):
         self.slider.sliderPressed.connect(self._engine.begin_slider)
         self.slider.sliderReleased.connect(self._on_slider_released)
         self.slider.sliderMoved.connect(lambda _value: self._update_time_label())
+        self.video_edit.editingFinished.connect(self._on_video_committed)
+        self.video_edit.textChanged.connect(self._update_hint)
 
         engine = self._engine
         engine.status_changed.connect(self._on_status)
@@ -255,6 +270,12 @@ class MainWindow(QMainWindow):
         )
         if path:
             self.video_edit.setText(path)
+            self._on_video_committed()
+
+    def _on_video_committed(self) -> None:
+        # Start (or switch) playback without needing to reconnect.
+        if self._phase == "connected":
+            self._engine.set_video(self.video_edit.text())
 
     def _on_slider_released(self) -> None:
         self._engine.end_slider(self.slider.value() / 1000.0)
@@ -265,20 +286,22 @@ class MainWindow(QMainWindow):
     def _on_phase(self, phase: str) -> None:
         self._phase = phase
         busy = phase in ("connecting", "connected")
-        self.connect_btn.setText("Disconnect" if busy else "Connect")
+        self.connect_btn.setText("Disconnect" if busy else "Connect to server")
         for widget in (
             self.server_edit,
             self.user_edit,
             self.pass_edit,
             self.pass_toggle,
             self.group_edit,
-            self.video_edit,
-            self.browse_btn,
         ):
             widget.setEnabled(not busy)
+        # The video can be chosen/changed while connected; committing it starts playback.
+        self.video_edit.setEnabled(True)
+        self.browse_btn.setEnabled(True)
         self.status_dot.setStyleSheet(
             f"color: {STATUS_COLORS.get(phase, STATUS_COLORS['disconnected'])}; font-size: 13px;"
         )
+        self._update_hint()
 
     def _on_status(self, text: str) -> None:
         self.status_label.setText(text)
@@ -288,6 +311,7 @@ class MainWindow(QMainWindow):
         self.backend_label.setText(backend)
         self._set_transport_enabled(True)
         self.slider.setEnabled(self._duration is not None and self._duration > 0)
+        self._update_hint()
 
     def _on_player_lost(self, _message: str) -> None:
         self._player_ready = False
@@ -296,6 +320,20 @@ class MainWindow(QMainWindow):
         self._set_transport_enabled(False)
         self.slider.setRange(0, 0)
         self.slider.setEnabled(False)
+        self._update_hint()
+
+    def _update_hint(self) -> None:
+        if self._phase == "disconnected":
+            text = "Fill in the server, user and password, then click Connect."
+        elif self._phase == "connecting":
+            text = "Connecting to the server…"
+        elif self._player_ready:
+            text = ""
+        elif self.video_edit.text().strip():
+            text = "Starting the player…"
+        else:
+            text = "Choose a video file or URL, then playback will begin."
+        self.hint_label.setText(text)
 
     def _on_time(self, seconds: float) -> None:
         self._current = seconds
